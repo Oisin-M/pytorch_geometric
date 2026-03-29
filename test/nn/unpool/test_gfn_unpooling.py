@@ -10,8 +10,9 @@ def _setup_gfn_unpooling():
     bias = torch.tensor([1, 10, 100, 1000], dtype=float)
 
     out_graph = torch.tensor([(-3, 2), (1, 0), (2, 1), (3, 2)])
+    in_graph = torch.tensor([(-2, -2), (0, 0), (2, 2)])
 
-    unpool = GFNUnpooling(3, out_graph)
+    unpool = GFNUnpooling(in_graph, out_graph)
 
     with torch.no_grad():
         unpool._gfn.weight.copy_(weight)
@@ -31,11 +32,19 @@ def test_gfn_unpooling():
         [-2.0, -2.0],
         [2.0, 2.0],
     ])
+    pos_x = torch.tensor([
+        [-2.0, -2.0],
+        [0.0, 0.0],
+        [2.0, 2.0],
+        [4.0, 4.0],
+        [-3.0, -3.0],
+        [3.0, 3.0],
+    ])
     batch_x = torch.tensor([0, 0, 0, 1, 1, 1])
     batch_y = torch.tensor([0, 0, 1, 1])
 
-    y = unpool(x, pos_y, batch_x, batch_y)
+    y = unpool(x, pos_x, pos_y, batch_x, batch_y)
 
-    expected = torch.tensor([[15157.], [30673.], [-15146.], [-29933.]])
+    expected = torch.tensor([[15157.], [30673.], [-7734.5], [-15110.]])
 
     torch.testing.assert_close(y, expected)
