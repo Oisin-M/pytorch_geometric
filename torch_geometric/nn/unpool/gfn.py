@@ -47,24 +47,27 @@ class GFNUnpooling(torch.nn.Module):
             :math:`\in \mathbb{R}^{M^{\prime} \times d}`.
         **kwargs (optional): Additional arguments of :class:`gfn.GFN`.
     """
-    def __init__(self, in_size: int, pos_y: torch.Tensor, **kwargs):
+    def __init__(self, pos_x: torch.Tensor, pos_y: torch.Tensor, **kwargs):
         try:
-            import gfn  # noqa
+            from gfn import GFN
         except ModuleNotFoundError as e:
             raise ModuleNotFoundError(
                 "GFNUnpooling requires `gfn` to be installed. "
                 "Please install it via `pip install gfn-layer`.") from e
         super().__init__()
-        self._gfn = gfn.GFN(in_features=in_size, out_features=pos_y, **kwargs)
+        self._gfn = GFN(in_features=pos_x, out_features=pos_y, **kwargs)
 
-    def forward(self, x: torch.Tensor, pos_y: torch.Tensor,
-                batch_x: torch.Tensor = None, batch_y: torch.Tensor = None):
+    def forward(self, x: torch.Tensor, pos_x: torch.Tensor,
+                pos_y: torch.Tensor, batch_x: torch.Tensor = None,
+                batch_y: torch.Tensor = None):
         r"""Runs the forward pass of the module.
 
         Args:
             x (torch.Tensor): Node feature matrix
                 :math:`\mathbf{X} \in \mathbb{R}^{N \times F}`.
-            pos_y (torch.Tensor): New output graph (new node position matrix)
+            pos_x (torch.Tensor): Input graph (node position matrix)
+                :math:`\in \mathbb{R}^{N \times d}`.
+            pos_y (torch.Tensor): Output graph (new node position matrix)
                 :math:`\in \mathbb{R}^{M \times d}`.
             batch_x (torch.Tensor, optional): Batch vector
                 :math:`\mathbf{b_x} \in {\{ 0, \ldots, B-1\}}^{N}`, which
@@ -81,8 +84,11 @@ class GFNUnpooling(torch.nn.Module):
                           dtype=self._gfn.weight.dtype,
                           device=self._gfn.weight.device)
         for batch_label in batch_x.unique():
-            mask = batch_y == batch_label
-            pos = pos_y[mask, ...]
-            x_ = x[batch_x == batch_label, ...]
-            out[mask] = self._gfn(x_.T, out_graph=pos).T
+            mask_y = batch_y == batch_label
+            mask_x = batch_x == batch_label
+            pos_y_batch = pos_y[mask_y, ...]
+            pos_x_batch = pos_x[mask_x, ...]
+            x_ = x[mask_x, ...]
+            out[mask_y] = self._gfn(x_.T, in_graph=pos_x_batch,
+                                    out_graph=pos_y_batch).T
         return out
