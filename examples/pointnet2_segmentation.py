@@ -1,14 +1,15 @@
+import argparse
 import os.path as osp
 
 import torch
 import torch.nn.functional as F
 from pointnet2_classification import GlobalSAModule, SAModule
-from torchmetrics.functional import jaccard_index
+from torchmetrics.functional.classification import multiclass_jaccard_index
 
 import torch_geometric.transforms as T
 from torch_geometric.datasets import ShapeNet
 from torch_geometric.loader import DataLoader
-from torch_geometric.nn import MLP, knn_interpolate
+from torch_geometric.nn import MLP, GFNUnpooling, knn_interpolate
 from torch_geometric.typing import WITH_TORCH_CLUSTER
 from torch_geometric.utils import scatter
 
@@ -29,19 +30,23 @@ train_dataset = ShapeNet(path, category, split='trainval', transform=transform,
 test_dataset = ShapeNet(path, category, split='test',
                         pre_transform=pre_transform)
 train_loader = DataLoader(train_dataset, batch_size=12, shuffle=True,
-                          num_workers=6)
+                          num_workers=0)
 test_loader = DataLoader(test_dataset, batch_size=12, shuffle=False,
-                         num_workers=6)
+                         num_workers=0)
 
 
 class FPModule(torch.nn.Module):
-    def __init__(self, k, nn):
+    def __init__(self, k, nn, interp=None):
         super().__init__()
         self.k = k
         self.nn = nn
+        self.interp = interp
 
     def forward(self, x, pos, batch, x_skip, pos_skip, batch_skip):
-        x = knn_interpolate(x, pos, pos_skip, batch, batch_skip, k=self.k)
+        if self.interp is None:
+            x = knn_interpolate(x, pos, pos_skip, batch, batch_skip, k=self.k)
+        else:
+            x = self.interp(x, pos, pos_skip, batch, batch_skip)
         if x_skip is not None:
             x = torch.cat([x, x_skip], dim=1)
         x = self.nn(x)
@@ -49,7 +54,7 @@ class FPModule(torch.nn.Module):
 
 
 class Net(torch.nn.Module):
-    def __init__(self, num_classes):
+    def __init__(self, num_classes, gfn=False):
         super().__init__()
 
         # Input channels account for both `pos` and node features.
@@ -57,9 +62,19 @@ class Net(torch.nn.Module):
         self.sa2_module = SAModule(0.25, 0.4, MLP([128 + 3, 128, 128, 256]))
         self.sa3_module = GlobalSAModule(MLP([256 + 3, 256, 512, 1024]))
 
-        self.fp3_module = FPModule(1, MLP([1024 + 256, 256, 256]))
-        self.fp2_module = FPModule(3, MLP([256 + 128, 256, 128]))
-        self.fp1_module = FPModule(3, MLP([128 + 3, 128, 128, 128]))
+        domain_sample = 2 * torch.rand(1000, 3, device=device) - 1
+        interp1 = GFNUnpooling(pos_x=domain_sample,
+                               pos_y=domain_sample) if gfn else None
+        self.fp3_module = FPModule(1, MLP([1024 + 256, 256, 256]),
+                                   interp=interp1)
+        interp2 = GFNUnpooling(pos_x=domain_sample,
+                               pos_y=domain_sample) if gfn else None
+        self.fp2_module = FPModule(3, MLP([256 + 128, 256, 128]),
+                                   interp=interp2)
+        interp3 = GFNUnpooling(pos_x=domain_sample,
+                               pos_y=domain_sample) if gfn else None
+        self.fp1_module = FPModule(3, MLP([128 + 3, 128, 128, 128]),
+                                   interp=interp3)
 
         self.mlp = MLP([128, 128, 128, num_classes], dropout=0.5, norm=None)
 
@@ -80,8 +95,13 @@ class Net(torch.nn.Module):
         return self.mlp(x).log_softmax(dim=-1)
 
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--gfn', action='store_true', help='Enable GFN mode')
+
+args = parser.parse_args()
+
 device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-model = Net(train_dataset.num_classes).to(device)
+model = Net(train_dataset.num_classes, gfn=args.gfn).to(device)
 optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 
 
@@ -125,8 +145,11 @@ def test(loader):
 
             y_map[part] = torch.arange(part.size(0), device=device)
 
-            iou = jaccard_index(out[:, part].argmax(dim=-1), y_map[y],
-                                num_classes=part.size(0), absent_score=1.0)
+            iou = multiclass_jaccard_index(
+                out[:, part].argmax(dim=-1),
+                y_map[y],
+                num_classes=part.size(0),
+            )
             ious.append(iou)
 
         categories.append(data.category)
