@@ -9,7 +9,7 @@ from torch_geometric.data import (
     Data,
     InMemoryDataset,
     download_url,
-    extract_zip,
+    extract_tar,
 )
 from torch_geometric.io import fs, read_txt_array
 
@@ -74,8 +74,10 @@ class ShapeNet(InMemoryDataset):
           - 50
     """
 
-    url = ('https://shapenet.cs.stanford.edu/media/'
-           'shapenetcore_partanno_segmentation_benchmark_v0_normal.zip')
+    # url = ("https://shapenet.cs.stanford.edu/media/
+    # shapenetcore_partanno_segmentation_benchmark_v0_normal.zip")
+    url = ('https://drive.usercontent.google.com/download'
+           '?id=1W3SEE-dY1sxvlECcOwWSDYemwHEUbJIS&confirm=t')
 
     # In case `shapenet.cs.stanford.edu` is offline, try to download the data
     # from Kaggle instead (requires login):
@@ -178,11 +180,14 @@ class ShapeNet(InMemoryDataset):
         ]
 
     def download(self) -> None:
+        # path = download_url(self.url, self.root)
+        # extract_zip(path, self.root)
         path = download_url(self.url, self.root)
-        extract_zip(path, self.root)
+        extract_tar(path, self.root, mode="r:*")
         os.unlink(path)
         fs.rm(self.raw_dir)
-        name = self.url.split('/')[-1].split('.')[0]
+        # name = self.url.split('/')[-1].split('.')[0]
+        name = "shapenetcore_partanno_segmentation_benchmark_v0_normal"
         os.rename(osp.join(self.root, name), self.raw_dir)
 
     def process_filenames(self, filenames: List[str]) -> List[Data]:
